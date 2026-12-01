@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>无界译 · 日文长文翻译，不限字数</title>
+  <meta name="description" content="面向 iPhone / iPad 的日译中工具。自动分段翻译整篇文章、整部字幕，没有字数上限；支持 DeepSeek 等 AI 引擎，字幕保留时间轴。">
+  <meta name="theme-color" content="#f4f2eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1311" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="无界译">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="icon" href="assets/favicon-32.png" sizes="32x32">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">译</span>
+        <span class="brand-text">
+          <strong>无界译</strong>
+          <small>日文长文 · 字幕 · 不限字数</small>
+        </span>
+      </div>
+      <button id="openSettings" class="icon-button" type="button" aria-label="打开设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+      </button>
+    </header>
+
+    <main>
+      <section class="hero">
+        <p class="eyebrow"><span class="eyebrow-dot"></span>JAPANESE → CHINESE</p>
+        <h1>日文多长，<br class="hero-break">都能译。</h1>
+        <p class="hero-copy">整篇文章、整部字幕，自动分段译成自然中文。<br>不再被 5000 字上限打断。</p>
+        <div class="hero-badges" aria-label="功能特点">
+          <span>智能分段</span>
+          <span>字幕保时间轴</span>
+          <span>本地缓存</span>
+        </div>
+      </section>
+
+      <div id="installTip" class="install-tip hidden">
+        <div>
+          <strong>装到主屏幕，用起来像 App</strong>
+          <p>点 Safari 底部的分享按钮，再选「添加到主屏幕」。</p>
+        </div>
+        <button id="dismissInstall" type="button">知道了</button>
+      </div>
+
+      <section class="card composer" id="composer" aria-label="翻译输入">
+        <div class="lang-bar">
+          <label class="lang-field">
+            <span>原文</span>
+            <select id="sourceLang" aria-label="原文语言"></select>
+          </label>
+          <button id="swapLang" class="swap-button" type="button" aria-label="交换语言" title="交换语言">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>
+          </button>
+          <label class="lang-field">
+            <span>译文</span>
+            <select id="targetLang" aria-label="译文语言"></select>
+          </label>
+        </div>
+
+        <div class="editor" id="editor">
+          <textarea id="inputText" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="日文原文"
+            placeholder="粘贴日文文章、论文或字幕……&#10;字数不限，自动分段翻译。"></textarea>
+          <div class="drop-overlay" aria-hidden="true"><span>松开即可导入</span></div>
+        </div>
+
+        <div class="composer-meta">
+          <div class="counts">
+            <span id="charCount">0 字</span>
+            <span id="docBadge" class="doc-badge hidden">SRT 字幕</span>
+            <span id="chunkHint" class="chunk-hint"></span>
+          </div>
+          <div class="tool-buttons">
+            <button id="pasteBtn" type="button">粘贴</button>
+            <button id="fileBtn" type="button">导入</button>
+            <button id="clearBtn" type="button">清空</button>
+          </div>
+        </div>
+        <input id="fileInput" type="file" accept=".txt,.md,.markdown,.srt,.vtt,text/plain,text/markdown,application/x-subrip" hidden>
+      </section>
+
+      <div class="engine-row">
+        <span class="engine-label">引擎</span>
+        <div id="engineChips" class="engine-chips" role="radiogroup" aria-label="翻译引擎"></div>
+      </div>
+      <p id="engineHint" class="engine-hint hidden">
+        <span id="engineHintText"></span>
+        <button id="engineHintBtn" type="button">去配置</button>
+      </p>
+
+      <div class="cta-row">
+        <button id="translateBtn" class="btn-primary" type="button">
+          <span>开始翻译</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+        <button id="cancelBtn" class="btn-ghost hidden" type="button">取消</button>
+      </div>
+      <p id="ctaNote" class="cta-note">日语 → 简体中文 · 选好引擎即可开始</p>
+
+      <section id="progressCard" class="card progress-card hidden" aria-live="polite">
+        <div class="progress-top">
+          <div>
+            <p class="kicker">TRANSLATING</p>
+            <h2 id="progressTitle">正在翻译</h2>
+          </div>
+          <span id="progressPct" class="progress-pct">0%</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+          <span id="progressBar"></span>
+        </div>
+        <div class="progress-bottom">
+          <span id="progressDetail">0 / 0 段</span>
+          <span id="progressTime">00:00</span>
+        </div>
+        <p id="progressTip" class="progress-tip">长文翻译时请保持屏幕常亮；切到后台可能会被 iOS 暂停。</p>
+      </section>
+
+      <section id="resultCard" class="card result-card hidden" aria-live="polite">
+        <div class="result-head">
+          <div>
+            <p class="kicker" id="resultKicker">TRANSLATION</p>
+            <h2 id="resultTitle">翻译完成</h2>
+          </div>
+          <span id="resultBadge" class="result-badge">日 → 中</span>
+        </div>
+
+        <div id="resultNotice" class="result-notice hidden">
+          <span id="noticeText"></span>
+          <button id="retryMissing" class="text-button" type="button">继续翻译</button>
+        </div>
+
+        <div class="result-toolbar">
+          <div class="view-tabs" role="tablist" aria-label="结果视图">
+            <button type="button" class="active" data-view="translated" role="tab" aria-selected="true">译文</button>
+            <button type="button" data-view="bilingual" role="tab" aria-selected="false">双语</button>
+          </div>
+          <div class="result-actions">
+            <button id="copyBtn" type="button" aria-label="复制译文" title="复制">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+              <span>复制</span>
+            </button>
+            <button id="shareBtn" type="button" aria-label="分享译文" title="分享">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>
+              <span>分享</span>
+            </button>
+            <button id="downloadBtn" type="button" aria-label="下载译文" title="下载">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"/></svg>
+              <span>下载</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="resultBody" class="result-body"></div>
+
+        <div class="result-foot">
+          <span id="resultStats">0 字</span>
+          <span id="resultEngine">MyMemory</span>
+        </div>
+      </section>
+
+      <section class="how">
+        <p class="eyebrow"><span class="eyebrow-dot"></span>HOW IT WORKS</p>
+        <h2>为什么它没有字数上限？</h2>
+        <div class="how-grid">
+          <article>
+            <span class="step">01</span>
+            <div class="how-text">
+              <h3>按句子切分</h3>
+              <p>把长文拆成安全的小段，日文的硬换行、引号和标点都会被正确识别。</p>
+            </div>
+          </article>
+          <article>
+            <span class="step">02</span>
+            <div class="how-text">
+              <h3>并发翻译</h3>
+              <p>多段同时请求，失败自动重试；已译内容写入本地缓存，重跑不浪费额度。</p>
+            </div>
+          </article>
+          <article>
+            <span class="step">03</span>
+            <div class="how-text">
+              <h3>原样拼回</h3>
+              <p>保留段落与字幕时间轴。整篇译完再导出，复制、分享或存进「文件」。</p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <footer class="page-foot">
+        <p>无界译 · 纯前端运行，译文不经过中介服务器</p>
+        <p class="muted">默认日译中 · 可在设置中切换语言与引擎</p>
+      </footer>
+    </main>
+  </div>
+
+  <div id="settingsSheet" class="sheet" hidden>
+    <div class="sheet-backdrop" data-close="1"></div>
+    <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <header class="sheet-head">
+        <span class="sheet-handle" aria-hidden="true"></span>
+        <h2 id="settingsTitle" tabindex="-1">设置</h2>
+        <button class="done-button" type="button" data-close="1">完成</button>
+      </header>
+
+      <div class="sheet-body">
+        <section class="settings-group">
+          <div class="group-title">翻译引擎</div>
+          <div id="engineOptions" class="option-stack"></div>
+          <p class="hint">长文推荐「AI 大模型」：DeepSeek 国内可直连，按量计费，通常几元可用很久。</p>
+        </section>
+
+        <section id="llmSection" class="settings-group hidden">
+          <div class="group-title">AI 接口</div>
+          <label class="field">
+            <span>服务商</span>
+            <select id="llmProvider"></select>
+          </label>
+          <p id="providerNote" class="hint"></p>
+          <div class="field-split">
+            <label class="field">
+              <span>API 地址</span>
+              <input id="llmBase" type="url" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com/v1">
+            </label>
+            <label class="field">
+              <span>模型</span>
+              <input id="llmModel" type="text" spellcheck="false" autocomplete="off" placeholder="deepseek-chat">
+            </label>
+          </div>
+          <label class="field">
+            <span>API Key <a id="keyLink" class="inline-link hidden" target="_blank" rel="noopener noreferrer">获取 Key</a></span>
+            <span class="secret-wrap">
+              <input id="llmKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-...">
+              <button id="toggleKey" type="button">显示</button>
+            </span>
+          </label>
+          <div class="inline-row">
+            <button id="testApi" class="btn-small" type="button">测试连接</button>
+            <span id="testResult" class="test-result" role="status"></span>
+          </div>
+          <p class="hint">Key 只保存在本机浏览器，请求直接发往你填写的接口。若接口不允许浏览器跨域，请改用支持 CORS 的服务或自建代理。</p>
+        </section>
+
+        <section id="mymemorySection" class="settings-group">
+          <div class="group-title">MyMemory</div>
+          <label class="field">
+            <span>邮箱（可选，提高每日免费额度）</span>
+            <input id="mmEmail" type="email" inputmode="email" spellcheck="false" autocomplete="email" placeholder="you@example.com">
+          </label>
+          <p class="hint">单段上限 500 字，无界译会自动切段。免费额度有限，适合试译和短篇。</p>
+        </section>
+
+        <section id="googleSection" class="settings-group hidden">
+          <div class="group-title">Google</div>
+          <label class="field">
+            <span>代理地址（可选）</span>
+            <input id="googleProxy" type="url" spellcheck="false" autocomplete="off" placeholder="https://your-proxy.example.com/?url={url}">
+          </label>
+          <p class="hint">Google 网页接口在部分地区无法直连。填入可信的 CORS 代理，使用 <code>{url}</code> 作为占位符。</p>
+        </section>
+
+        <section class="settings-group">
+          <div class="group-title">翻译偏好</div>
+          <label class="field">
+            <span>译文风格</span>
+            <select id="styleSelect"></select>
+          </label>
+          <div class="field">
+            <span class="range-label">并发请求 <b id="concurrencyValue">2</b></span>
+            <input id="concurrency" type="range" min="1" max="5" step="1">
+          </div>
+          <details class="advanced">
+            <summary>高级选项</summary>
+            <label class="toggle-row">
+              <span>逐行翻译<small>适合歌词、清单、单行字幕</small></span>
+              <input id="lineMode" type="checkbox">
+            </label>
+            <label class="field">
+              <span>分段大小（留空自动）</span>
+              <input id="chunkChars" type="number" min="100" max="8000" step="50" placeholder="自动">
+            </label>
+            <p class="hint">遇到接口报「输出被截断」时，可把分段调小到 1500 左右。</p>
+          </details>
+        </section>
+
+        <section class="settings-group">
+          <div class="group-title">外观与数据</div>
+          <div class="field">
+            <span>主题</span>
+            <div class="segmented" id="themeOptions" role="radiogroup" aria-label="主题">
+              <button type="button" data-theme="auto">自动</button>
+              <button type="button" data-theme="light">浅色</button>
+              <button type="button" data-theme="dark">深色</button>
+            </div>
+          </div>
+          <div class="data-row">
+            <div><strong>翻译缓存</strong><span id="cacheInfo">0 条</span></div>
+            <button id="clearCache" class="text-danger" type="button">清除</button>
+          </div>
+          <div class="data-row">
+            <div><strong>本地草稿</strong><span>自动保存当前输入与结果</span></div>
+            <button id="clearDraft" class="text-danger" type="button">清除</button>
+          </div>
+        </section>
+
+        <div class="about">
+          <strong>无界译 1.0</strong>
+          <p>分段翻译 · 字幕保留时间轴 · 纯前端运行<br>默认日译中，也可切换任意语言。</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/core/chunker.js"></script>
+  <script src="js/core/engines.js"></script>
+  <script src="js/core/pipeline.js"></script>
+  <script src="js/core/store.js"></script>
+  <script src="js/ui/app.js"></script>
+</body>
+</html>
