@@ -702,7 +702,7 @@
       state.googleHealth = {
         ok: false,
         error: err && err.message ? err.message : 'Google 连接失败',
-        until: Date.now() + 2 * 60 * 1000
+        until: Date.now() + 10 * 60 * 1000
       };
       setGoogleHealth(state.googleHealth);
       return state.googleHealth;
@@ -884,7 +884,7 @@
     }
     if (job.engine.id === 'google') {
       if (run && run.failed && run.failed.size >= 2) {
-        setGoogleHealth({ ok: false, until: Date.now() + 2 * 60 * 1000 });
+        setGoogleHealth({ ok: false, until: Date.now() + 10 * 60 * 1000 });
       } else if (run && run.failed && run.failed.size === 0) {
         setGoogleHealth({
           ok: true,
