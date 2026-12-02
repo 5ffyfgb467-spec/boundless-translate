@@ -9,10 +9,12 @@
     source: 'ja',
     target: 'zh-CN',
     style: 'general',
-    concurrency: 2,
+    concurrency: 3,
     chunkChars: 0,
     lineMode: false,
     theme: 'auto',
+    settingsVersion: 2,
+    googleAutoFallback: true,
     llm: {
       provider: 'deepseek',
       baseUrl: 'https://api.deepseek.com/v1',
@@ -44,7 +46,8 @@
     sheetCloseTimer: null,
     lastFocus: null,
     draftVersion: 0,
-    restoring: false
+    restoring: false,
+    googleHealth: null
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -72,7 +75,10 @@
     if (raw.target !== 'auto' && knownLanguage(raw.target)) settings.target = raw.target;
     if (['general', 'faithful', 'formal', 'casual', 'academic'].indexOf(raw.style) !== -1) settings.style = raw.style;
     if (['auto', 'light', 'dark'].indexOf(raw.theme) !== -1) settings.theme = raw.theme;
-    settings.concurrency = Math.max(1, Math.min(5, Number(raw.concurrency) || 2));
+    settings.concurrency = Math.max(1, Math.min(5, Number(raw.concurrency) || 3));
+    if (raw.settingsVersion == null && Number(raw.concurrency) === 2) settings.concurrency = 3;
+    settings.settingsVersion = 2;
+    settings.googleAutoFallback = raw.googleAutoFallback !== false;
     var chunkChars = Number(raw.chunkChars);
     settings.chunkChars = isFinite(chunkChars) && chunkChars > 0
       ? Math.max(100, Math.min(8000, Math.round(chunkChars)))
@@ -153,11 +159,39 @@
     return !!String(state.settings.llm.apiKey || '').trim();
   }
 
-  function effectiveChunkChars() {
-    var engine = engineConfig();
+  function effectiveChunkChars(engine, transport) {
+    engine = engine || engineConfig();
     var configured = Number(state.settings.chunkChars) || 0;
+    var base = configured || (engine.id === 'google' && transport === 'get' ? 1200 : engine.chunkChars);
     var cap = engine.id === 'mymemory' ? 480 : engine.id === 'google' ? 4500 : 8000;
-    return Math.max(100, Math.min(configured || engine.chunkChars, cap));
+    return Math.max(100, Math.min(base, cap));
+  }
+
+  function maxEncodedFor(engine, transport) {
+    if (engine.id === 'google' && transport === 'get') return 7000;
+    return engine.maxEncodedBytes;
+  }
+
+  function concurrencyFor(engine) {
+    var max = engine.maxConcurrency || 5;
+    return Math.max(1, Math.min(state.settings.concurrency, max));
+  }
+
+  function setGoogleHealth(health) {
+    state.googleHealth = health;
+    try {
+      if (health) sessionStorage.setItem('boundless.googleHealth', JSON.stringify(health));
+      else sessionStorage.removeItem('boundless.googleHealth');
+    } catch (err) { /* private mode */ }
+  }
+
+  function restoreGoogleHealth() {
+    try {
+      var raw = sessionStorage.getItem('boundless.googleHealth');
+      if (!raw) return;
+      var health = JSON.parse(raw);
+      if (health && health.until > Date.now()) state.googleHealth = health;
+    } catch (err) { /* ignore */ }
   }
 
   function jobSignature() {
@@ -358,6 +392,7 @@
     $('lineMode').checked = !!state.settings.lineMode;
     $('mmEmail').value = state.settings.mymemoryEmail;
     $('googleProxy').value = state.settings.googleProxy;
+    $('googleFallback').checked = state.settings.googleAutoFallback !== false;
     applyProviderFields(false);
     applyTheme(state.settings.theme);
     renderEngineChips();
@@ -601,6 +636,82 @@
     button.classList.toggle('hidden', !show);
   }
 
+  function rebuildJobForEngine(job, engineId, transport) {
+    var meta = BT.Engines.getEngine(engineId);
+    job.engine = {
+      id: meta.id,
+      name: meta.name,
+      maxEncodedBytes: meta.maxEncodedBytes,
+      maxConcurrency: meta.maxConcurrency
+    };
+    job.concurrency = concurrencyFor(meta);
+    job.transport = transport || null;
+    job.cacheKeys = new Map();
+    var doc = BT.Chunker.buildDoc(job.text, {
+      maxChars: effectiveChunkChars(meta, transport),
+      maxEncodedBytes: maxEncodedFor(meta, transport),
+      mode: state.settings.lineMode ? 'line' : 'paragraph',
+      groupShortParagraphs: true
+    });
+    job.doc = doc;
+    job.total = BT.Chunker.flattenChunks(doc).length;
+    state.doc = doc;
+    state.translations = new Map();
+    state.failed = new Map();
+    $('progressTitle').textContent = '正在翻译';
+    setProgress(0, job.total, 0);
+    return BT.Chunker.flattenChunks(doc);
+  }
+
+  function switchJobToMyMemory(job) {
+    return rebuildJobForEngine(job, 'mymemory', null);
+  }
+
+  async function resolveGoogleTransport(job) {
+    var now = Date.now();
+    if (state.googleHealth && state.googleHealth.until > now) {
+      return state.googleHealth.ok
+        ? { ok: true, transport: state.googleHealth.transport }
+        : { ok: false, error: state.googleHealth.error };
+    }
+
+    $('progressTitle').textContent = '正在连接 Google';
+    $('progressDetail').textContent = '检查接口可用性…';
+    var controller = new AbortController();
+    var onAbort = function () {
+      try { controller.abort(); } catch (err) { /* ignore */ }
+    };
+    state.abort.signal.addEventListener('abort', onAbort, { once: true });
+    var timer = setTimeout(onAbort, 5000);
+    try {
+      var transport = await BT.Engines.probeGoogle({
+        source: job.source,
+        target: job.target,
+        settings: { googleProxy: job.googleProxy },
+        signal: controller.signal
+      });
+      state.googleHealth = {
+        ok: true,
+        transport: transport,
+        until: Date.now() + 5 * 60 * 1000
+      };
+      setGoogleHealth(state.googleHealth);
+      return state.googleHealth;
+    } catch (err) {
+      if (state.abort.signal.aborted) return { ok: false, canceled: true };
+      state.googleHealth = {
+        ok: false,
+        error: err && err.message ? err.message : 'Google 连接失败',
+        until: Date.now() + 2 * 60 * 1000
+      };
+      setGoogleHealth(state.googleHealth);
+      return state.googleHealth;
+    } finally {
+      clearTimeout(timer);
+      state.abort.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   async function startTranslation(mode) {
     if (state.busy) return;
     var text = $('inputText').value;
@@ -614,6 +725,11 @@
       return;
     }
     var engine = engineConfig();
+    var retryEngineId = mode === 'retry' && state.result ? state.result.engineId : null;
+    if (retryEngineId && BT.Engines.ENGINES[retryEngineId]) {
+      engine = BT.Engines.getEngine(retryEngineId);
+    }
+    var retryTransport = mode === 'retry' && state.result ? state.result.transport : null;
     if (engine.needsKey && !hasApiKey()) {
       toast('AI 引擎需要先填写 API Key');
       openSettings();
@@ -642,9 +758,10 @@
     } else {
       try {
         doc = BT.Chunker.buildDoc(text, {
-          maxChars: effectiveChunkChars(),
+          maxChars: effectiveChunkChars(engine),
           maxEncodedBytes: engine.maxEncodedBytes,
-          mode: state.settings.lineMode ? 'line' : 'paragraph'
+          mode: state.settings.lineMode ? 'line' : 'paragraph',
+          groupShortParagraphs: true
         });
       } catch (err) {
         toast('文本解析失败：' + err.message);
@@ -666,7 +783,15 @@
       mode: mode,
       doc: doc,
       text: text,
-      engine: { id: engine.id, name: engine.name, maxEncodedBytes: engine.maxEncodedBytes },
+      engine: {
+        id: engine.id,
+        name: engine.name,
+        maxEncodedBytes: engine.maxEncodedBytes,
+        maxConcurrency: engine.maxConcurrency
+      },
+      concurrency: concurrencyFor(engine),
+      transport: retryTransport || null,
+      fallbackFrom: mode === 'retry' && engine.id === 'mymemory' && state.settings.engine === 'google' ? 'google' : null,
       source: state.settings.source,
       target: state.settings.target,
       style: state.settings.style,
@@ -689,15 +814,41 @@
     setProgress(0, chunks.length, 0);
     scrollToElement($('progressCard'));
 
+    if (mode !== 'retry' && job.engine.id === 'google' && state.settings.googleAutoFallback) {
+      var resolution = await resolveGoogleTransport(job);
+      if (resolution.canceled || state.abort.signal.aborted) {
+        stopTimer();
+        releaseWakeLock();
+        state.abort = null;
+        setBusy(false);
+        $('progressCard').classList.add('hidden');
+        $('progressCard').classList.remove('running');
+        state.job = null;
+        toast('已取消');
+        return;
+      }
+      if (resolution.ok) {
+        job.transport = resolution.transport;
+        if (job.transport === 'get') chunks = rebuildJobForEngine(job, 'google', 'get');
+        $('progressTitle').textContent = '正在翻译';
+      } else {
+        job.fallbackFrom = 'google';
+        chunks = switchJobToMyMemory(job);
+        toast('Google 连接失败，已自动改用 MyMemory');
+      }
+    } else if (job.engine.id === 'google' && state.googleHealth && state.googleHealth.ok) {
+      job.transport = state.googleHealth.transport || null;
+    }
+
     var run = null;
     var fatal = null;
     try {
       run = await BT.Pipeline.runJob({
         chunks: chunks,
-        concurrency: state.settings.concurrency,
-        retries: job.engine.id === 'llm' ? 2 : 1,
+        concurrency: job.concurrency,
+        retries: 2,
         minGapMs: BT.Engines.getEngine(job.engine.id).minGapMs,
-        timeoutMs: job.engine.id === 'llm' ? 180000 : 90000,
+        timeoutMs: job.engine.id === 'llm' ? 180000 : (job.engine.id === 'google' ? 25000 : 30000),
         signal: state.abort.signal,
         getCached: async function (chunk) {
           return BT.Store.cacheGet(await cacheKeyFor(job, chunk));
@@ -713,7 +864,8 @@
               style: job.style,
               llm: job.llm,
               mymemoryEmail: job.mymemoryEmail,
-              googleProxy: job.googleProxy
+              googleProxy: job.googleProxy,
+              googleTransport: job.transport
             },
             signal: context.signal
           });
@@ -729,6 +881,17 @@
     if (run) {
       run.translations.forEach(function (value, key) { state.translations.set(key, value); });
       state.failed = run.failed;
+    }
+    if (job.engine.id === 'google') {
+      if (run && run.failed && run.failed.size >= 2) {
+        setGoogleHealth({ ok: false, until: Date.now() + 2 * 60 * 1000 });
+      } else if (run && run.failed && run.failed.size === 0) {
+        setGoogleHealth({
+          ok: true,
+          transport: job.transport,
+          until: Date.now() + 5 * 60 * 1000
+        });
+      }
     }
     stopTimer();
     releaseWakeLock();
@@ -784,13 +947,25 @@
     var allChunks = BT.Chunker.flattenChunks(job.doc);
     var missingChunks = allChunks.filter(function (chunk) { return !state.translations.has(chunk.id); });
     var isSubtitle = job.doc.type === 'srt' || job.doc.type === 'vtt';
-    var pairs = job.doc.paragraphs.map(function (paragraph) {
+    var pairs = [];
+    job.doc.paragraphs.forEach(function (paragraph) {
       var translation = BT.Chunker.translateParagraph(paragraph, state.translations, job.target, false);
       var timing = '';
       if (paragraph.cueIndex != null && job.doc.subtitle && job.doc.subtitle.cues[paragraph.cueIndex]) {
         timing = job.doc.subtitle.cues[paragraph.cueIndex].timing.split('-->')[0].trim();
       }
-      return { source: paragraph.source, translation: translation, time: timing };
+      var grouped = BT.Chunker.splitGroupedTranslation(paragraph, translation);
+      if (grouped) {
+        grouped.forEach(function (pair, index) {
+          pairs.push({
+            source: pair.source,
+            translation: pair.translation,
+            time: index === 0 ? timing : ''
+          });
+        });
+      } else {
+        pairs.push({ source: paragraph.source, translation: translation, time: timing });
+      }
     });
     var exportText = isSubtitle
       ? BT.Chunker.assembleSubtitle(job.doc, state.translations, job.target)
@@ -817,7 +992,9 @@
       missing: missingChunks.length,
       aborted: !!aborted,
       seconds: Math.max(1, Math.round((Date.now() - job.startedAt) / 1000)),
-      engineName: job.engine.name,
+      engineName: job.engine.name + (job.fallbackFrom ? ' · Google 降级' : ''),
+      engineId: job.engine.id,
+      transport: job.transport || null,
       badge: shortLanguage(job.source) + ' → ' + shortLanguage(job.target),
       errorSample: errorSample
     };
@@ -1179,6 +1356,12 @@
     });
     $('googleProxy').addEventListener('input', function () {
       state.settings.googleProxy = $('googleProxy').value.trim();
+      setGoogleHealth(null);
+      persistSettings();
+    });
+    $('googleFallback').addEventListener('change', function () {
+      state.settings.googleAutoFallback = $('googleFallback').checked;
+      if (state.settings.googleAutoFallback) setGoogleHealth(null);
       persistSettings();
     });
     $('styleSelect').addEventListener('change', function () {
@@ -1187,7 +1370,7 @@
       refreshRetryButton();
     });
     $('concurrency').addEventListener('input', function () {
-      state.settings.concurrency = Number($('concurrency').value) || 2;
+      state.settings.concurrency = Number($('concurrency').value) || 3;
       $('concurrencyValue').textContent = String(state.settings.concurrency);
       persistSettings();
     });
@@ -1322,6 +1505,7 @@
 
   async function init() {
     state.settings = normalizeSettings(BT.Store.loadSettings());
+    restoreGoogleHealth();
     applyTheme(state.settings.theme);
     populateLanguageSelects();
     populateProviders();

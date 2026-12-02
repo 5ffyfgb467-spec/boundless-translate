@@ -41,10 +41,11 @@
       short: '免费',
       badge: '免注册',
       desc: '无需注册，自动切段。适合试译和短篇，免费额度有限。',
-      chunkChars: 450,
+      chunkChars: 480,
       maxEncodedBytes: 5200,
-      minGapMs: 350,
-      recommendedConcurrency: 1
+      minGapMs: 120,
+      recommendedConcurrency: 3,
+      maxConcurrency: 4
     },
     google: {
       id: 'google',
@@ -52,10 +53,11 @@
       short: '免费',
       badge: '需网络',
       desc: '使用 Google 网页翻译接口，免注册；部分地区需要代理。',
-      chunkChars: 1400,
-      maxEncodedBytes: 7000,
-      minGapMs: 120,
-      recommendedConcurrency: 2
+      chunkChars: 3500,
+      maxEncodedBytes: 0,
+      minGapMs: 150,
+      recommendedConcurrency: 2,
+      maxConcurrency: 2
     },
     llm: {
       id: 'llm',
@@ -67,6 +69,7 @@
       maxEncodedBytes: 0,
       minGapMs: 0,
       recommendedConcurrency: 3,
+      maxConcurrency: 5,
       needsKey: true
     }
   };
@@ -298,16 +301,25 @@
   }
 
   function parseGoogle(data) {
-    if (!Array.isArray(data) || !Array.isArray(data[0])) {
+    var translated = '';
+    var detected = '';
+    if (data && Array.isArray(data.sentences)) {
+      translated = data.sentences.map(function (part) {
+        return part && part.trans ? part.trans : '';
+      }).join('');
+      detected = data.src || '';
+    } else if (Array.isArray(data) && Array.isArray(data[0])) {
+      translated = data[0].map(function (part) {
+        return part && part[0] ? part[0] : '';
+      }).join('');
+      detected = data[2] || '';
+    } else {
       throw TranslateError('Google 返回内容无法解析，可能被网络拦截', { retryable: true });
     }
-    var translated = data[0].map(function (part) {
-      return part && part[0] ? part[0] : '';
-    }).join('');
     if (!translated.trim()) throw TranslateError('Google 没有返回译文', { retryable: true });
     return {
       text: translated,
-      detected: data[2] || ''
+      detected: detected
     };
   }
 
@@ -318,12 +330,61 @@
     return template + encodeURIComponent(url);
   }
 
-  async function translateGoogle(text, options) {
+  var GOOGLE_POST_HOSTS = [
+    'https://translate.google.com',
+    'https://translate.googleapis.com'
+  ];
+  var googleHostCursor = 0;
+  var preferredGoogleHost = null;
+
+  function nextGoogleHost() {
+    if (preferredGoogleHost) return preferredGoogleHost;
+    var host = GOOGLE_POST_HOSTS[googleHostCursor % GOOGLE_POST_HOSTS.length];
+    googleHostCursor = (googleHostCursor + 1) % GOOGLE_POST_HOSTS.length;
+    return host;
+  }
+
+  function googleSource(source) {
+    return source === 'auto' ? 'auto' : source;
+  }
+
+  async function translateGooglePostHost(text, options, host) {
+    var fetchImpl = getFetch(options);
+    var settings = options.settings || {};
+    var query = new URLSearchParams({ client: 'at', dj: '1' });
+    query.append('dt', 't');
+    query.append('dt', 'rm');
+    var body = new URLSearchParams({
+      sl: googleSource(options.source),
+      tl: options.target,
+      q: text
+    });
+    var url = host + '/translate_a/single?' + query.toString();
+    url = withProxy(url, settings.googleProxy);
+    var response = await request(fetchImpl, url, {
+      method: 'POST',
+      signal: options.signal,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+      body: body.toString()
+    });
+    await ensureOk(response, 'Google');
+    var data;
+    try { data = await response.json(); } catch (err) {
+      throw TranslateError('Google 返回内容无法解析，可能被网络拦截或代理失效', { retryable: true });
+    }
+    return parseGoogle(data).text;
+  }
+
+  async function translateGooglePost(text, options) {
+    return translateGooglePostHost(text, options, nextGoogleHost());
+  }
+
+  async function translateGoogleGet(text, options) {
     var fetchImpl = getFetch(options);
     var settings = options.settings || {};
     var params = new URLSearchParams({
       client: 'gtx',
-      sl: options.source === 'auto' ? 'auto' : options.source,
+      sl: googleSource(options.source),
       tl: options.target,
       dt: 't',
       q: text
@@ -337,6 +398,55 @@
       throw TranslateError('Google 返回内容无法解析，可能被网络拦截或代理失效', { retryable: true });
     }
     return parseGoogle(data).text;
+  }
+
+  async function translateGoogle(text, options) {
+    var transport = options.settings && options.settings.googleTransport;
+    if (transport === 'post') return translateGooglePost(text, options);
+    if (transport === 'get') return translateGoogleGet(text, options);
+    try {
+      return await translateGooglePost(text, options);
+    } catch (postError) {
+      if (postError && postError.name === 'AbortError') throw postError;
+      try {
+        return await translateGoogleGet(text, options);
+      } catch (getError) {
+        if (getError && getError.name === 'AbortError') throw getError;
+        throw getError || postError;
+      }
+    }
+  }
+
+  /**
+   * 在实际开始整篇翻译前，用一句短文本确认 Google 可用，并选出发送方式。
+   * 返回 'post' 或 'get'；都失败则抛错，由界面决定是否自动降级。
+   */
+  async function probeGoogle(options) {
+    options = options || {};
+    var probeText = options.text || 'こんにちは、世界。';
+    var errors = [];
+    for (var i = 0; i < GOOGLE_POST_HOSTS.length; i++) {
+      try {
+        await translateGooglePostHost(probeText, options, GOOGLE_POST_HOSTS[i]);
+        preferredGoogleHost = GOOGLE_POST_HOSTS[i];
+        return 'post';
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        errors.push(err);
+      }
+    }
+    try {
+      await translateGoogleGet(probeText, options);
+      preferredGoogleHost = null;
+      return 'get';
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      errors.push(err);
+    }
+    var message = errors.length && errors[0] && errors[0].message
+      ? errors[0].message
+      : 'Google 连接失败';
+    throw TranslateError(message, { retryable: false, code: 'google-unavailable' });
   }
 
   function chatEndpoint(baseUrl) {
@@ -424,6 +534,7 @@
     stripCodeFence: stripCodeFence,
     parseMyMemory: parseMyMemory,
     parseGoogle: parseGoogle,
+    probeGoogle: probeGoogle,
     chatEndpoint: chatEndpoint,
     withProxy: withProxy,
     translate: translate,

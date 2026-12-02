@@ -134,6 +134,70 @@
     return paragraph;
   }
 
+  function groupShortParagraphs(paragraphs, options) {
+    options = options || {};
+    var maxChars = Number(options.maxChars) || 3000;
+    var maxEncodedBytes = Number(options.maxEncodedBytes) || 0;
+    var result = [];
+    var index = 0;
+
+    while (index < paragraphs.length) {
+      var first = paragraphs[index];
+      var group = [first];
+      var totalChars = first.source.length;
+      var totalEncoded = encodedSize(first.source);
+      var nextIndex = index + 1;
+
+      if (first.chunks.length === 1 && first.source.length <= 180) {
+        while (nextIndex < paragraphs.length && group.length < 8) {
+          var previous = group[group.length - 1];
+          var next = paragraphs[nextIndex];
+          if (previous.after !== '\n\n') break;
+          if (next.chunks.length !== 1 || next.source.length > 180) break;
+          var joinCost = encodedSize('\n\n' + next.source);
+          if (totalChars + 2 + next.source.length > maxChars * 0.94) break;
+          if (maxEncodedBytes && totalEncoded + joinCost > maxEncodedBytes * 0.92) break;
+          group.push(next);
+          totalChars += 2 + next.source.length;
+          totalEncoded += joinCost;
+          nextIndex += 1;
+        }
+      }
+
+      if (group.length > 1) {
+        var source = group.map(function (paragraph) { return paragraph.source; }).join('\n\n');
+        var last = group[group.length - 1];
+        var grouped = makeParagraph('g' + index, source, [source], last.after, {
+          grouped: true,
+          subSources: group.map(function (paragraph) { return paragraph.source; })
+        });
+        result.push(grouped);
+        index = nextIndex;
+      } else {
+        result.push(first);
+        index += 1;
+      }
+    }
+    return result;
+  }
+
+  function splitGroupedTranslation(paragraph, translation) {
+    if (!paragraph || !paragraph.subSources || !translation) return null;
+    var sources = paragraph.subSources;
+    var parts = String(translation).split(/\n{2,}/).map(function (part) {
+      return part.trim();
+    }).filter(Boolean);
+    if (parts.length !== sources.length) {
+      parts = String(translation).split(/\n+/).map(function (part) {
+        return part.trim();
+      }).filter(Boolean);
+    }
+    if (parts.length !== sources.length) return null;
+    return sources.map(function (source, i) {
+      return { source: source, translation: parts[i] };
+    });
+  }
+
   function buildTextDoc(text, options) {
     options = options || {};
     var normalized = normalizeText(text);
@@ -170,6 +234,12 @@
         if (!paragraphSource) continue;
         paragraphs.push(makeParagraph('p' + paragraphs.length, paragraphSource,
           packParagraph(paragraphSource, { maxChars: maxChars, maxEncodedBytes: maxEncodedBytes }), ''));
+      }
+      if (options.groupShortParagraphs) {
+        paragraphs = groupShortParagraphs(paragraphs, {
+          maxChars: maxChars,
+          maxEncodedBytes: maxEncodedBytes
+        });
       }
     }
 
@@ -331,6 +401,8 @@
     buildDoc: buildDoc,
     parseSubtitles: parseSubtitles,
     serializeSubtitle: serializeSubtitle,
+    groupShortParagraphs: groupShortParagraphs,
+    splitGroupedTranslation: splitGroupedTranslation,
     joinerFor: joinerFor,
     translateParagraph: translateParagraph,
     assembleText: assembleText,

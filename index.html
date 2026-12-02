@@ -267,6 +267,10 @@
             <input id="googleProxy" type="url" spellcheck="false" autocomplete="off" placeholder="https://your-proxy.example.com/?url={url}">
           </label>
           <p class="hint">Google 网页接口在部分地区无法直连。填入可信的 CORS 代理，使用 <code>{url}</code> 作为占位符。</p>
+          <label class="toggle-row">
+            <span>连接失败自动降级<small>Google 不可用时自动改用 MyMemory，避免整篇失败</small></span>
+            <input id="googleFallback" type="checkbox" checked>
+          </label>
         </section>
 
         <section class="settings-group">
@@ -314,7 +318,7 @@
         </section>
 
         <div class="about">
-          <strong>无界译 1.0</strong>
+          <strong>无界译 1.1</strong>
           <p>分段翻译 · 字幕保留时间轴 · 纯前端运行<br>默认日译中，也可切换任意语言。</p>
         </div>
       </div>

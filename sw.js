@@ -1,5 +1,5 @@
 /* 无界译 · offline shell */
-const CACHE = 'boundless-translate-v1.0.2';
+const CACHE = 'boundless-translate-v1.1.0';
 const SHELL = [
   './',
   './index.html',
