@@ -159,6 +159,9 @@
     var targetChars = Math.min(maxChars, Number(options.targetChars) || maxChars);
     var groupLimit = Math.min(maxChars, targetChars);
     var maxEncodedBytes = Number(options.maxEncodedBytes) || 0;
+    var separator = options.separator || '\n\n';
+    var maxGroup = Number(options.maxGroup) || 160;
+    var shortLimit = Number(options.shortLimit) || 180;
     var result = [];
     var index = 0;
 
@@ -169,24 +172,24 @@
       var totalEncoded = encodedSize(first.source);
       var nextIndex = index + 1;
 
-      if (first.chunks.length === 1 && first.source.length <= 180) {
-        while (nextIndex < paragraphs.length && group.length < 160) {
+      if (first.chunks.length === 1 && first.source.length <= shortLimit) {
+        while (nextIndex < paragraphs.length && group.length < maxGroup) {
           var previous = group[group.length - 1];
           var next = paragraphs[nextIndex];
-          if (previous.after !== '\n\n') break;
-          if (next.chunks.length !== 1 || next.source.length > 180) break;
-          var joinCost = encodedSize('\n\n' + next.source);
-          if (totalChars + 2 + next.source.length > groupLimit * 0.96) break;
+          if (previous.after !== separator) break;
+          if (next.chunks.length !== 1 || next.source.length > shortLimit) break;
+          var joinCost = encodedSize(separator + next.source);
+          if (totalChars + separator.length + next.source.length > groupLimit * 0.96) break;
           if (maxEncodedBytes && totalEncoded + joinCost > maxEncodedBytes * 0.92) break;
           group.push(next);
-          totalChars += 2 + next.source.length;
+          totalChars += separator.length + next.source.length;
           totalEncoded += joinCost;
           nextIndex += 1;
         }
       }
 
       if (group.length > 1) {
-        var source = group.map(function (paragraph) { return paragraph.source; }).join('\n\n');
+        var source = group.map(function (paragraph) { return paragraph.source; }).join(separator);
         var last = group[group.length - 1];
         var grouped = makeParagraph('g' + index, source, [source], last.after, {
           grouped: true,
@@ -239,6 +242,15 @@
         var after = i < lines.length - 1 ? '\n' : '';
         paragraphs.push(makeParagraph('p' + paragraphs.length, source,
           packParagraph(source, { maxChars: maxChars, targetChars: targetChars, maxEncodedBytes: maxEncodedBytes }), after));
+      }
+      if (options.groupShortParagraphs) {
+        paragraphs = groupShortParagraphs(paragraphs, {
+          maxChars: maxChars,
+          targetChars: targetChars,
+          maxEncodedBytes: maxEncodedBytes,
+          separator: '\n',
+          shortLimit: 240
+        });
       }
     } else {
       var parts = normalized.split(/(\n{2,})/);

@@ -426,10 +426,21 @@
       badge.classList.add('hidden');
     }
     if (chars) {
-      var estimate = Math.max(1, Math.ceil(chars / targetChunkChars()));
-      $('chunkHint').textContent = '· 约 ' + estimate + ' 段';
+      if (type === 'srt' || type === 'vtt') {
+        $('chunkHint').textContent = '· 字幕逐条对齐';
+        $('chunkHint').title = '字幕必须逐条保留时间轴，不按 4000 字合并';
+      } else if (state.settings.lineMode) {
+        $('chunkHint').textContent = '· 逐行模式';
+        $('chunkHint').title = '逐行模式按行翻译；整篇长文建议关闭，速度会更快';
+      } else {
+        var target = targetChunkChars();
+        var estimate = Math.max(1, Math.ceil(chars / target));
+        $('chunkHint').textContent = '· 约 ' + estimate + ' 批（' + formatNumber(target) + ' 字/批）';
+        $('chunkHint').title = '短段落会先合并成约 ' + formatNumber(target) + ' 字的批次，实际批次数可能更少';
+      }
     } else {
       $('chunkHint').textContent = '';
+      $('chunkHint').removeAttribute('title');
     }
     updateEngineHint();
   }
@@ -488,7 +499,7 @@
     $('progressPct').textContent = percent + '%';
     $('progressBar').style.width = percent + '%';
     $('progressTrack').setAttribute('aria-valuenow', String(percent));
-    var detail = '已译 ' + formatNumber(done) + ' / ' + formatNumber(total) + ' 段';
+    var detail = '已译 ' + formatNumber(done) + ' / ' + formatNumber(total) + ' 批';
     if (failed) detail += ' · 失败 ' + formatNumber(failed);
     $('progressDetail').textContent = detail;
   }
@@ -934,11 +945,11 @@
     scrollToElement($('resultCard'));
 
     if (result.aborted) {
-      toast('已取消，完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 段');
+      toast('已取消，完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 批');
     } else if (result.missing > 0) {
-      toast('完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 段');
+      toast('完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 批');
     } else {
-      toast('翻译完成 · ' + formatClock(result.seconds));
+      toast('翻译完成 · ' + formatNumber(result.total) + ' 批 · ' + formatClock(result.seconds));
     }
   }
 
@@ -1040,8 +1051,8 @@
     if (result.missing > 0) {
       notice.classList.remove('hidden');
       var text = result.aborted
-        ? '已取消：完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 段。'
-        : '有 ' + formatNumber(result.missing) + ' 段未完成。' + (result.errorSample ? ' ' + result.errorSample : '');
+        ? '已取消：完成 ' + formatNumber(result.total - result.missing) + ' / ' + formatNumber(result.total) + ' 批。'
+        : '有 ' + formatNumber(result.missing) + ' 批未完成。' + (result.errorSample ? ' ' + result.errorSample : '');
       $('noticeText').textContent = text;
     } else {
       notice.classList.add('hidden');
@@ -1074,10 +1085,12 @@
       });
     }
 
+    var batchLabel = formatNumber(result.total) + ' 个翻译批次';
+    if (!result.subtitle && result.total < result.pairs.length) batchLabel += '（已合并）';
     var stats = result.subtitle
-      ? formatNumber(result.pairs.length) + ' 条字幕 · 译文 ' + formatNumber(result.stats.translatedChars) + ' 字'
-      : formatNumber(result.pairs.length) + ' 段 · 译文 ' + formatNumber(result.stats.translatedChars) + ' 字';
-    if (result.missing) stats += ' · 未完成 ' + formatNumber(result.missing) + ' 段';
+      ? formatNumber(result.pairs.length) + ' 条字幕 · ' + batchLabel + ' · 译文 ' + formatNumber(result.stats.translatedChars) + ' 字'
+      : formatNumber(result.pairs.length) + ' 段原文 · ' + batchLabel + ' · 译文 ' + formatNumber(result.stats.translatedChars) + ' 字';
+    if (result.missing) stats += ' · 未完成 ' + formatNumber(result.missing) + ' 批';
     $('resultStats').textContent = stats;
     $('resultEngine').textContent = result.engineName + ' · ' + formatClock(result.seconds);
     setResultView(state.resultView, false);
