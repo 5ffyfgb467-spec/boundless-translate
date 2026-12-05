@@ -47,7 +47,8 @@
     lastFocus: null,
     draftVersion: 0,
     restoring: false,
-    googleHealth: null
+    googleHealth: null,
+    engineHintAction: 'llm'
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -378,19 +379,27 @@
     if (!hint) return;
     var engine = engineConfig();
     var chars = $('inputText').value.length;
+    var type = BT.Chunker.detectDocType($('inputText').value);
     var message = '';
-    if (chars > 1200 && engine.id === 'mymemory') {
+    var action = 'llm';
+    if (state.settings.lineMode && chars > 1000 && type === 'text') {
+      message = '逐行翻译会把每一行单独发送，长文会明显变慢。建议关闭后按 4000 字合批。';
+      action = 'disableLineMode';
+    } else if (chars > 1200 && engine.id === 'mymemory') {
       message = 'MyMemory 每日免费额度有限，整篇长文建议换用 AI 大模型。';
     } else if (chars > 3000 && engine.id === 'google') {
       message = 'Google 免费接口可能限流，长文建议换用 AI 大模型。';
     }
+    state.engineHintAction = action;
     if (!message) {
       hint.classList.add('hidden');
       return;
     }
     hint.classList.remove('hidden');
     $('engineHintText').textContent = message;
-    $('engineHintBtn').textContent = engine.id === 'llm' ? '去配置' : '切换并配置';
+    $('engineHintBtn').textContent = action === 'disableLineMode'
+      ? '关闭逐行'
+      : (engine.id === 'llm' ? '去配置' : '切换并配置');
   }
 
   function applySettingsToUI() {
@@ -1322,6 +1331,14 @@
       if (option) selectEngine(option.dataset.engine);
     });
     $('engineHintBtn').addEventListener('click', function () {
+      if (state.engineHintAction === 'disableLineMode') {
+        state.settings.lineMode = false;
+        $('lineMode').checked = false;
+        persistSettings();
+        updateCounts();
+        toast('已关闭逐行翻译，将按约 4000 字合批');
+        return;
+      }
       state.settings.engine = 'llm';
       persistSettings();
       refreshEngineUI();
