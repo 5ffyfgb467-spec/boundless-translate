@@ -290,10 +290,10 @@
               <input id="lineMode" type="checkbox">
             </label>
             <label class="field">
-              <span>分段大小（留空自动）</span>
-              <input id="chunkChars" type="number" min="100" max="8000" step="50" placeholder="自动">
+              <span>每段目标字数</span>
+              <input id="chunkChars" type="number" min="100" max="8000" step="100" placeholder="自动：约 4000">
             </label>
-            <p class="hint">遇到接口报「输出被截断」时，可把分段调小到 1500 左右。</p>
+            <p class="hint">默认约 4000 字，在句末切分；MyMemory 受 500 字接口限制会自动压到 450 字左右。接口报「输出被截断」时可调到 2500–3000。</p>
           </details>
         </section>
 

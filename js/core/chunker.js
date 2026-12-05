@@ -67,11 +67,13 @@
 
   /**
    * 把一段文字切成不超过字符数 / URL 编码字节数的片段。
-   * 优先按句子边界，超长句按字素硬切。
+   * targetChars 是目标长度：达到目标后的下一个句子边界就收尾；
+   * 单句超过 maxChars 时才按字素硬切。
    */
   function packParagraph(text, options) {
     options = options || {};
     var maxChars = Math.max(10, Number(options.maxChars) || 3000);
+    var targetChars = Math.max(10, Math.min(maxChars, Number(options.targetChars) || maxChars));
     var maxEncoded = Number(options.maxEncodedBytes) || 0;
     var segments = splitSentences(text);
     var chunks = [];
@@ -92,10 +94,14 @@
       buffer += piece;
       cost += pieceCost;
     }
+    function closeIfFull() {
+      if (buffer && buffer.length >= targetChars) flush();
+    }
 
     for (var i = 0; i < segments.length; i++) {
       var segment = segments[i];
       if (!segment) continue;
+      closeIfFull();
       var segCost = encodedSize(segment);
       if (canAdd(segment, segCost)) {
         append(segment, segCost);
@@ -116,6 +122,19 @@
       }
     }
     flush();
+
+    // 避免最后剩一个很短的尾巴：能并入上一段就并入，且不突破上限。
+    if (chunks.length > 1) {
+      var last = chunks[chunks.length - 1];
+      var previous = chunks[chunks.length - 2];
+      var merged = previous + last;
+      var mergedCount = merged.length;
+      if (last.length < targetChars * 0.35 && mergedCount <= maxChars &&
+        (!maxEncoded || encodedSize(merged) <= maxEncoded)) {
+        chunks[chunks.length - 2] = merged;
+        chunks.pop();
+      }
+    }
     return chunks;
   }
 
@@ -137,6 +156,8 @@
   function groupShortParagraphs(paragraphs, options) {
     options = options || {};
     var maxChars = Number(options.maxChars) || 3000;
+    var targetChars = Math.min(maxChars, Number(options.targetChars) || maxChars);
+    var groupLimit = Math.min(maxChars, targetChars);
     var maxEncodedBytes = Number(options.maxEncodedBytes) || 0;
     var result = [];
     var index = 0;
@@ -149,13 +170,13 @@
       var nextIndex = index + 1;
 
       if (first.chunks.length === 1 && first.source.length <= 180) {
-        while (nextIndex < paragraphs.length && group.length < 8) {
+        while (nextIndex < paragraphs.length && group.length < 160) {
           var previous = group[group.length - 1];
           var next = paragraphs[nextIndex];
           if (previous.after !== '\n\n') break;
           if (next.chunks.length !== 1 || next.source.length > 180) break;
           var joinCost = encodedSize('\n\n' + next.source);
-          if (totalChars + 2 + next.source.length > maxChars * 0.94) break;
+          if (totalChars + 2 + next.source.length > groupLimit * 0.96) break;
           if (maxEncodedBytes && totalEncoded + joinCost > maxEncodedBytes * 0.92) break;
           group.push(next);
           totalChars += 2 + next.source.length;
@@ -202,6 +223,7 @@
     options = options || {};
     var normalized = normalizeText(text);
     var maxChars = options.maxChars;
+    var targetChars = Math.min(Number(maxChars) || 3000, Number(options.targetChars) || Number(maxChars) || 3000);
     var maxEncodedBytes = options.maxEncodedBytes;
     var paragraphs = [];
 
@@ -216,7 +238,7 @@
         var source = line.replace(/[ \t\u00a0]+/g, ' ').trim();
         var after = i < lines.length - 1 ? '\n' : '';
         paragraphs.push(makeParagraph('p' + paragraphs.length, source,
-          packParagraph(source, { maxChars: maxChars, maxEncodedBytes: maxEncodedBytes }), after));
+          packParagraph(source, { maxChars: maxChars, targetChars: targetChars, maxEncodedBytes: maxEncodedBytes }), after));
       }
     } else {
       var parts = normalized.split(/(\n{2,})/);
@@ -233,11 +255,12 @@
         var paragraphSource = collapseSoftBreaks(raw);
         if (!paragraphSource) continue;
         paragraphs.push(makeParagraph('p' + paragraphs.length, paragraphSource,
-          packParagraph(paragraphSource, { maxChars: maxChars, maxEncodedBytes: maxEncodedBytes }), ''));
+          packParagraph(paragraphSource, { maxChars: maxChars, targetChars: targetChars, maxEncodedBytes: maxEncodedBytes }), ''));
       }
       if (options.groupShortParagraphs) {
         paragraphs = groupShortParagraphs(paragraphs, {
           maxChars: maxChars,
+          targetChars: targetChars,
           maxEncodedBytes: maxEncodedBytes
         });
       }
@@ -318,7 +341,7 @@
         var paragraphs = subtitle.cues.map(function (cue, index) {
           var source = collapseSoftBreaks(cue.text);
           var paragraph = makeParagraph('p' + index, source,
-            packParagraph(source, { maxChars: options.maxChars, maxEncodedBytes: options.maxEncodedBytes }),
+            packParagraph(source, { maxChars: options.maxChars, targetChars: options.targetChars, maxEncodedBytes: options.maxEncodedBytes }),
             '', { cueIndex: index });
           cue.paragraphId = paragraph.id;
           return paragraph;

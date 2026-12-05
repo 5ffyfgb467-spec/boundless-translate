@@ -161,10 +161,22 @@
 
   function effectiveChunkChars(engine, transport) {
     engine = engine || engineConfig();
+    var cap = engine.id === 'google' && transport === 'get' ? 1200 : engine.chunkChars;
     var configured = Number(state.settings.chunkChars) || 0;
-    var base = configured || (engine.id === 'google' && transport === 'get' ? 1200 : engine.chunkChars);
-    var cap = engine.id === 'mymemory' ? 480 : engine.id === 'google' ? 4500 : 8000;
-    return Math.max(100, Math.min(base, cap));
+    if (!configured) return cap;
+    // A configured value is treated as the target; allow a little room for
+    // finishing the current sentence without exceeding the provider cap.
+    return Math.max(100, Math.min(cap, Math.max(configured, Math.round(configured * 1.12))));
+  }
+
+  function targetChunkChars(engine, transport) {
+    engine = engine || engineConfig();
+    var max = effectiveChunkChars(engine, transport);
+    var configured = Number(state.settings.chunkChars) || 0;
+    var target = configured || engine.targetChars || max;
+    target = Math.min(target, max);
+    if (target >= max) target = Math.max(100, Math.floor(max * 0.92));
+    return target;
   }
 
   function maxEncodedFor(engine, transport) {
@@ -414,7 +426,7 @@
       badge.classList.add('hidden');
     }
     if (chars) {
-      var estimate = Math.max(1, Math.ceil(chars / effectiveChunkChars()));
+      var estimate = Math.max(1, Math.ceil(chars / targetChunkChars()));
       $('chunkHint').textContent = '· 约 ' + estimate + ' 段';
     } else {
       $('chunkHint').textContent = '';
@@ -649,6 +661,7 @@
     job.cacheKeys = new Map();
     var doc = BT.Chunker.buildDoc(job.text, {
       maxChars: effectiveChunkChars(meta, transport),
+      targetChars: targetChunkChars(meta, transport),
       maxEncodedBytes: maxEncodedFor(meta, transport),
       mode: state.settings.lineMode ? 'line' : 'paragraph',
       groupShortParagraphs: true
@@ -759,6 +772,7 @@
       try {
         doc = BT.Chunker.buildDoc(text, {
           maxChars: effectiveChunkChars(engine),
+          targetChars: targetChunkChars(engine),
           maxEncodedBytes: engine.maxEncodedBytes,
           mode: state.settings.lineMode ? 'line' : 'paragraph',
           groupShortParagraphs: true
